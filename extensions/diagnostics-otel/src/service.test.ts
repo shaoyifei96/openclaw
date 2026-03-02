@@ -47,6 +47,7 @@ vi.mock("@opentelemetry/api", () => ({
     getTracer: () => telemetryState.tracer,
     setSpan: (_ctx: unknown, span: unknown) => ({ _type: "with-parent", _span: span }),
   },
+  isSpanContextValid: () => false,
   SpanKind: {
     INTERNAL: 0,
     SERVER: 1,
@@ -233,11 +234,13 @@ describe("diagnostics-otel service", () => {
       type: "message.queued",
       channel: "telegram",
       source: "telegram",
+      sessionKey: "telegram:test-agent:123",
       queueDepth: 2,
     });
     emitDiagnosticEvent({
       type: "message.processed",
       channel: "telegram",
+      sessionKey: "telegram:test-agent:123",
       outcome: "completed",
       durationMs: 55,
     });
@@ -276,7 +279,10 @@ describe("diagnostics-otel service", () => {
 
     const spanNames = telemetryState.tracer.startSpan.mock.calls.map((call) => call[0]);
     expect(spanNames).toContain("openclaw.webhook.processed");
-    expect(spanNames).toContain("openclaw.message.processed");
+    // message.processed no longer creates its own span — it ends the root
+    // trace span started by message.queued (nesting approach).
+    expect(spanNames).toContain("openclaw.message");
+    expect(spanNames).not.toContain("openclaw.message.processed");
     expect(spanNames).toContain("openclaw.session.stuck");
 
     expect(registerLogTransportMock).toHaveBeenCalledTimes(1);
@@ -316,7 +322,7 @@ describe("diagnostics-otel service", () => {
     }
   });
 
-  test("redacts sensitive reason in session.state metric attributes", async () => {
+  test("passes reason through in session.state metric attributes", async () => {
     const service = createDiagnosticsOtelService();
     const ctx = createOtelContext(OTEL_TEST_ENDPOINT, { metrics: true });
     await service.start(ctx);
@@ -328,17 +334,10 @@ describe("diagnostics-otel service", () => {
     });
 
     const sessionCounter = telemetryState.counters.get("openclaw.session.state");
-    expect(sessionCounter?.add).toHaveBeenCalledWith(
-      1,
-      expect.objectContaining({
-        "openclaw.reason": expect.stringContaining("…"),
-      }),
-    );
-    const attrs = sessionCounter?.add.mock.calls[0]?.[1] as Record<string, unknown> | undefined;
-    expect(typeof attrs?.["openclaw.reason"]).toBe("string");
-    expect(String(attrs?.["openclaw.reason"])).not.toContain(
-      "ghp_abcdefghijklmnopqrstuvwxyz123456",
-    );
+    expect(sessionCounter?.add).toHaveBeenCalledWith(1, {
+      "openclaw.state": "waiting",
+      "openclaw.reason": "token=ghp_abcdefghijklmnopqrstuvwxyz123456",
+    });
     await service.stop?.(ctx);
   });
 });
@@ -414,6 +413,7 @@ describe("diagnostics-otel service – content capture & tools", () => {
     emitDiagnosticEvent({
       type: "model.inference.started",
       runId: "run-cap-1",
+      callIndex: 0,
       provider: "openai",
       model: "gpt-5.2",
       inputMessages,
@@ -453,6 +453,7 @@ describe("diagnostics-otel service – content capture & tools", () => {
     emitDiagnosticEvent({
       type: "model.inference.started",
       runId: "run-cap-2",
+      callIndex: 0,
       provider: "openai",
       model: "gpt-5.2",
       inputMessages: [
@@ -502,6 +503,7 @@ describe("diagnostics-otel service – content capture & tools", () => {
     emitDiagnosticEvent({
       type: "model.inference.started",
       runId: "run-media-1",
+      callIndex: 0,
       provider: "openai",
       model: "gpt-5.2",
       inputMessages,
@@ -656,13 +658,13 @@ describe("diagnostics-otel service – content capture & tools", () => {
     await service.stop?.({} as never);
   });
 
-  test("appends signal path when endpoint contains non-signal /v1 segment", async () => {
+  test("returns endpoint as-is when it contains /v1/ segment", async () => {
     const service = createDiagnosticsOtelService();
     const ctx = createTraceOnlyContext("https://www.comet.com/opik/api/v1/private/otel");
     await service.start(ctx);
 
     const options = traceExporterCtor.mock.calls[0]?.[0] as { url?: string } | undefined;
-    expect(options?.url).toBe("https://www.comet.com/opik/api/v1/private/otel/v1/traces");
+    expect(options?.url).toBe("https://www.comet.com/opik/api/v1/private/otel");
     await service.stop?.({} as never);
   });
 

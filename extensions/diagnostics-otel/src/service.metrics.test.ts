@@ -46,6 +46,7 @@ vi.mock("@opentelemetry/api", () => ({
     getTracer: () => telemetryState.tracer,
     setSpan: (_ctx: unknown, span: unknown) => ({ _type: "with-parent", _span: span }),
   },
+  isSpanContextValid: () => false,
   SpanKind: {
     INTERNAL: 0,
     SERVER: 1,
@@ -108,9 +109,7 @@ vi.mock("@opentelemetry/resources", () => ({
 }));
 
 vi.mock("@opentelemetry/semantic-conventions", () => ({
-  SemanticResourceAttributes: {
-    SERVICE_NAME: "service.name",
-  },
+  ATTR_SERVICE_NAME: "service.name",
 }));
 
 vi.mock("openclaw/plugin-sdk", async () => {

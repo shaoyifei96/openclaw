@@ -1082,9 +1082,13 @@ export async function runEmbeddedAttempt(
         );
       }
 
+      const captureContentRaw = params.config?.diagnostics?.otel?.captureContent;
       const captureContent =
         params.config?.diagnostics?.enabled === true &&
-        !!params.config?.diagnostics?.otel?.captureContent;
+        (captureContentRaw === true ||
+          (typeof captureContentRaw === "object" &&
+            captureContentRaw !== null &&
+            Object.values(captureContentRaw).some((v) => v)));
       if (captureContent) {
         // Capture the exact model request context at the point of the LLM call.
         // This is more trustworthy than sampling AgentSession.state.messages from streaming events.
